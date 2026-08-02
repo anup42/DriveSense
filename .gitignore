@@ -1,11 +1,38 @@
-# Gradle builds
+# Gradle and Android build outputs
 .gradle/
-build/
-app/build/
+**/build/
+*.apk
+*.aab
+*.aar
 
-# IDE files
-*.iml
+# Android SDK and machine-local configuration
+local.properties
+sdk.dir
+
+# IDE and editor state
 .idea/
+*.iml
+.vscode/
+*.swp
 
-# MediaPipe model asset downloaded at build time
-app/src/main/assets/face_landmarker.task
+# Signing material and secrets
+*.jks
+*.keystore
+key.properties
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+
+# Downloaded or generated ML models
+*.task
+*.tflite
+*.lite
+*.onnx
+!app/src/main/assets/.gitkeep
+
+# Logs and operating-system files
+*.log
+.DS_Store
+Thumbs.db

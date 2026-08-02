@@ -1,18 +1,20 @@
+import java.security.MessageDigest
+
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
 
 android {
-    namespace 'com.drivesense.drivesense'
+    namespace 'io.github.anup42.drivesense'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.drivesense.drivesense"
+        applicationId "io.github.anup42.drivesense"
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "1.0"
+        versionName "0.1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,35 +46,112 @@ android {
     }
 }
 
-def faceLandmarkerModelUrl = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task'
-def faceLandmarkerModelPath = "${projectDir}/src/main/assets/face_landmarker.task"
+def faceLandmarkerModelUrl = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+def faceLandmarkerModelSha256 = '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'
+def faceLandmarkerModel = file('src/main/assets/face_landmarker.task')
 
-tasks.register('downloadFaceLandmarkerModel') {
-    outputs.file(faceLandmarkerModelPath)
+def sha256 = { File input ->
+    MessageDigest digest = MessageDigest.getInstance('SHA-256')
+    input.withInputStream { stream ->
+        byte[] buffer = new byte[8192]
+        int read
+        while ((read = stream.read(buffer)) != -1) {
+            digest.update(buffer, 0, read)
+        }
+    }
+    digest.digest().collect { String.format('%02x', it) }.join()
+}
+
+tasks.register('prepareModels') {
+    group = 'build setup'
+    description = 'Downloads and verifies the pinned MediaPipe Face Landmarker model.'
+
     doLast {
-        def destination = file(faceLandmarkerModelPath)
-        if (destination.exists()) {
-            logger.lifecycle("MediaPipe Face Landmarker model already present at ${destination}")
-            return
+        if (faceLandmarkerModel.exists()) {
+            def existingHash = sha256(faceLandmarkerModel)
+            if (existingHash == faceLandmarkerModelSha256) {
+                logger.lifecycle("Verified existing Face Landmarker model at ${faceLandmarkerModel}")
+                return
+            }
+            throw new GradleException(
+                "Face Landmarker model SHA-256 mismatch at ${faceLandmarkerModel}. " +
+                    "Delete the file, run './gradlew prepareModels', and retry."
+            )
         }
 
-        destination.parentFile.mkdirs()
-        logger.lifecycle("Downloading MediaPipe Face Landmarker model from ${faceLandmarkerModelUrl}")
+        faceLandmarkerModel.parentFile.mkdirs()
+        def temporaryFile = new File(faceLandmarkerModel.parentFile, "${faceLandmarkerModel.name}.download")
+        temporaryFile.delete()
+        logger.lifecycle("Downloading pinned Face Landmarker model from ${faceLandmarkerModelUrl}")
+
         try {
-            new URL(faceLandmarkerModelUrl).withInputStream { input ->
-                destination.withOutputStream { output ->
-                    output << input
-                }
+            def connection = new URL(faceLandmarkerModelUrl).openConnection()
+            connection.connectTimeout = 60_000
+            connection.readTimeout = 60_000
+            connection.useCaches = false
+            connection.inputStream.withCloseable { input ->
+                temporaryFile.withOutputStream { output -> output << input }
             }
-            logger.lifecycle("Saved MediaPipe Face Landmarker model to ${destination}")
+
+            def downloadedHash = sha256(temporaryFile)
+            if (downloadedHash != faceLandmarkerModelSha256) {
+                throw new GradleException(
+                    "Downloaded Face Landmarker model SHA-256 mismatch: ${downloadedHash}"
+                )
+            }
+            java.nio.file.Files.move(
+                temporaryFile.toPath(),
+                faceLandmarkerModel.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+            logger.lifecycle("Prepared Face Landmarker model with SHA-256 ${downloadedHash}")
         } catch (Exception exception) {
-            destination.delete()
-            throw new GradleException("Unable to download MediaPipe Face Landmarker model", exception)
+            temporaryFile.delete()
+            throw new GradleException(
+                "Unable to prepare the pinned Face Landmarker model. " +
+                    "Run './gradlew prepareModels' again after checking network access.",
+                exception
+            )
         }
     }
 }
 
-preBuild.dependsOn downloadFaceLandmarkerModel
+tasks.register('verifyModels') {
+    group = 'verification'
+    description = 'Fails unless the pinned MediaPipe model is present and matches its SHA-256.'
+
+    doLast {
+        if (!faceLandmarkerModel.exists()) {
+            throw new GradleException(
+                "Face Landmarker model is missing. Run './gradlew prepareModels' and retry."
+            )
+        }
+        def actualHash = sha256(faceLandmarkerModel)
+        if (actualHash != faceLandmarkerModelSha256) {
+            throw new GradleException(
+                "Face Landmarker model SHA-256 mismatch: ${actualHash}. " +
+                    "Delete the file, run './gradlew prepareModels', and retry."
+            )
+        }
+        logger.lifecycle("Verified Face Landmarker model SHA-256 ${actualHash}")
+    }
+}
+
+def prepareLegalNotices = tasks.register('prepareLegalNotices', Sync) {
+    from(rootProject.projectDir) {
+        include 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md'
+        into 'legal'
+    }
+    into(layout.buildDirectory.dir('generated/legalAssets'))
+}
+
+android.sourceSets.main.assets.srcDir(prepareLegalNotices)
+
+tasks.named('preBuild') {
+    dependsOn tasks.named('verifyModels')
+    dependsOn prepareLegalNotices
+}
 
 def cameraxVersion = "1.4.1"
 

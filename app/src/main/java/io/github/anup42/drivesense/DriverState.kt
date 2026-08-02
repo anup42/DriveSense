@@ -1,4 +1,4 @@
-﻿package com.drivesense.drivesense
+package io.github.anup42.drivesense
 
 sealed class DriverState {
     object Initializing : DriverState()

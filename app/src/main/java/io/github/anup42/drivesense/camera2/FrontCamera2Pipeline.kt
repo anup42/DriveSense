@@ -1,4 +1,4 @@
-package com.drivesense.drivesense.camera2
+package io.github.anup42.drivesense.camera2
 
 import android.Manifest
 import android.content.Context

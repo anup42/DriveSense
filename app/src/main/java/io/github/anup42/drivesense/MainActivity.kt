@@ -1,4 +1,4 @@
-package com.drivesense.drivesense
+package io.github.anup42.drivesense
 
 import android.Manifest
 import android.content.Context
@@ -30,9 +30,9 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.doOnLayout
-import com.drivesense.drivesense.camera2.FrontCamera2Pipeline
-import com.drivesense.drivesense.databinding.ActivityMainBinding
-import com.drivesense.drivesense.ui.DetectionOverlayView.RoadObjectDetection
+import io.github.anup42.drivesense.camera2.FrontCamera2Pipeline
+import io.github.anup42.drivesense.databinding.ActivityMainBinding
+import io.github.anup42.drivesense.ui.DetectionOverlayView.RoadObjectDetection
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions

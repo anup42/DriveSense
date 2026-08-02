@@ -1,4 +1,4 @@
-package com.drivesense.drivesense.ui
+package io.github.anup42.drivesense.ui
 
 import android.content.Context
 import android.graphics.Canvas

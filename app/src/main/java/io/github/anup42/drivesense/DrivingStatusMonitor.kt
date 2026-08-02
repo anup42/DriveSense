@@ -1,4 +1,4 @@
-package com.drivesense.drivesense
+package io.github.anup42.drivesense
 
 import android.Manifest
 import android.app.PendingIntent

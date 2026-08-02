@@ -1,10 +1,10 @@
-package com.drivesense.drivesense
+package io.github.anup42.drivesense
 
 import android.graphics.Rect
 import android.graphics.RectF
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
-import com.drivesense.drivesense.ui.DetectionOverlayView.RoadObjectDetection
+import io.github.anup42.drivesense.ui.DetectionOverlayView.RoadObjectDetection
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.objects.DetectedObject
 import com.google.mlkit.vision.objects.ObjectDetector
