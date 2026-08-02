@@ -9,15 +9,19 @@ DriveSense is an experimental Android research app that estimates driver eye sta
 > [!CAUTION]
 > DriveSense is not a certified medical device, advanced driver-assistance system, or safety product. It can miss events, produce false alerts, and fail on unsupported hardware. Never rely on it to operate a vehicle or replace attentive driving.
 
-Version `0.1.0` is a source-only prerelease. No prebuilt or debug-signed APK is distributed.
+Version `0.1.0` is the first source-only public release. No prebuilt or debug-signed APK is distributed.
 
-## First-run experience
+## Current device snapshot
 
 <p align="center">
-  <img src="docs/screenshots/camera-permission-prompt.png" width="320" alt="DriveSense first-run Android camera permission prompt" />
+  <img src="docs/screenshots/drivesense-device.jpg" width="320" alt="DriveSense running on a physical Android device with driving detection and experimental road-object controls" />
 </p>
 
-The camera prompt above was captured from the actual debug build. A clean-emulator test also verifies that denying the permission leaves a readable error state.
+The screenshot above is a current physical-device capture of DriveSense showing the vehicle-motion gate, driver preview, and experimental road-object controls. The app remains experimental and must not be used as a safety system. A separate clean-emulator smoke test verifies that denying camera permission leaves a readable error state.
+
+<p align="center">
+  <img src="docs/screenshots/camera-permission-prompt.png" width="320" alt="DriveSense camera permission prompt during first launch" />
+</p>
 
 ## Runtime architecture
 
