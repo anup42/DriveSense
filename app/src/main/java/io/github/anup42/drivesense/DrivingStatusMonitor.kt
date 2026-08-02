@@ -1,6 +1,7 @@
 package io.github.anup42.drivesense
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,7 +16,7 @@ import com.google.android.gms.location.ActivityTransitionResult
 import com.google.android.gms.location.DetectedActivity
 import java.util.concurrent.Executor
 
-class DrivingStatusMonitor(
+internal class DrivingStatusMonitor(
     context: Context,
     private val callbackExecutor: Executor,
     private val onStatusChanged: (DrivingDetectionStatus) -> Unit
@@ -59,20 +60,22 @@ class DrivingStatusMonitor(
             }
             val result = ActivityTransitionResult.extractResult(intent) ?: return
             for (event in result.transitionEvents) {
-                if (event.activityType != DetectedActivity.IN_VEHICLE) continue
-                when (event.transitionType) {
-                    ActivityTransition.ACTIVITY_TRANSITION_ENTER -> {
-                        notifyStatus(DrivingDetectionStatus.DRIVING)
-                    }
-
-                    ActivityTransition.ACTIVITY_TRANSITION_EXIT -> {
-                        notifyStatus(DrivingDetectionStatus.STATIONARY)
-                    }
+                val activity = if (event.activityType == DetectedActivity.IN_VEHICLE) {
+                    DrivingActivity.IN_VEHICLE
+                } else {
+                    DrivingActivity.OTHER
                 }
+                val transition = when (event.transitionType) {
+                    ActivityTransition.ACTIVITY_TRANSITION_ENTER -> DrivingTransition.ENTER
+                    ActivityTransition.ACTIVITY_TRANSITION_EXIT -> DrivingTransition.EXIT
+                    else -> continue
+                }
+                notifyStatus(DrivingTransitionReducer.reduce(status, activity, transition))
             }
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun start() {
         if (!hasActivityRecognitionPermission(appContext)) {
             notifyStatus(DrivingDetectionStatus.UNAVAILABLE)
@@ -85,14 +88,19 @@ class DrivingStatusMonitor(
         }
 
         if (!updatesRequested) {
-            activityRecognitionClient.requestActivityTransitionUpdates(transitionRequest, transitionPendingIntent)
-                .addOnSuccessListener {
-                    updatesRequested = true
-                }
-                .addOnFailureListener {
-                    updatesRequested = false
-                    notifyStatus(DrivingDetectionStatus.UNAVAILABLE)
-                }
+            try {
+                activityRecognitionClient.requestActivityTransitionUpdates(transitionRequest, transitionPendingIntent)
+                    .addOnSuccessListener {
+                        updatesRequested = true
+                    }
+                    .addOnFailureListener {
+                        updatesRequested = false
+                        notifyStatus(DrivingDetectionStatus.UNAVAILABLE)
+                    }
+            } catch (_: SecurityException) {
+                updatesRequested = false
+                notifyStatus(DrivingDetectionStatus.UNAVAILABLE)
+            }
         }
 
         if (status != DrivingDetectionStatus.UNKNOWN) {
@@ -102,9 +110,14 @@ class DrivingStatusMonitor(
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun stop() {
         if (updatesRequested) {
-            activityRecognitionClient.removeActivityTransitionUpdates(transitionPendingIntent)
+            try {
+                activityRecognitionClient.removeActivityTransitionUpdates(transitionPendingIntent)
+            } catch (_: SecurityException) {
+                // Permission can be revoked between start and stop; local state still needs cleanup.
+            }
             updatesRequested = false
         }
 

@@ -13,6 +13,7 @@ import android.graphics.YuvImage
 import android.os.SystemClock
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.ExperimentalGetImage
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -30,7 +31,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-class DriveSenseAnalyzer(
+internal class DriveSenseAnalyzer(
     private val context: Context,
     private val detector: FaceDetector,
     private val mainExecutor: Executor,
@@ -38,10 +39,11 @@ class DriveSenseAnalyzer(
     private val onDriverFaceUpdated: (RectF?) -> Unit = {},
     private val mirrorPreview: Boolean = false,
     private val closedEyesThresholdMs: Long = 1500L,
-    private val minEyeOpenProbability: Float = 0.4f
+    private val minEyeOpenProbability: Float = 0.4f,
+    clock: MonotonicClock = AndroidMonotonicClock
 ) : ImageAnalysis.Analyzer {
 
-    private var lastEyesClosedAt: Long = NO_TIMESTAMP
+    private val drowsinessReducer = DrowsinessTransitionReducer(clock, closedEyesThresholdMs)
     private var lastState: DriverState = DriverState.Initializing
     private val leftEyeAspectFilter = ExponentialMovingAverage(SMOOTHING_ALPHA)
     private val rightEyeAspectFilter = ExponentialMovingAverage(SMOOTHING_ALPHA)
@@ -70,6 +72,7 @@ class DriveSenseAnalyzer(
         FaceLandmarker.createFromOptions(context, options)
     }
 
+    @ExperimentalGetImage
     override fun analyze(imageProxy: ImageProxy) {
         val mediaImage = imageProxy.image
         if (mediaImage == null) {
@@ -138,9 +141,8 @@ class DriveSenseAnalyzer(
         frameInfo: FrameInfo,
     ): EvaluationResult {
         if (faces.isEmpty()) {
-            lastEyesClosedAt = NO_TIMESTAMP
-            resetMediaPipeFilters()
-            return EvaluationResult(DriverState.NoFace, null)
+            resetAllFilters()
+            return EvaluationResult(drowsinessReducer.update(facePresent = false, eyesClosed = false), null)
         }
 
         val primaryFace = faces
@@ -164,18 +166,15 @@ class DriveSenseAnalyzer(
         }
 
         val classificationAvailable = smoothedLeftEyeProbability != null && smoothedRightEyeProbability != null
-        val eyesClosedByProbability = if (classificationAvailable) {
-            smoothedLeftEyeProbability!! < minEyeOpenProbability &&
-                smoothedRightEyeProbability!! < minEyeOpenProbability
-        } else {
-            false
-        }
-        val eyesOpenByProbability = if (classificationAvailable) {
-            smoothedLeftEyeProbability!! >= OPEN_EYE_PROB_THRESHOLD &&
-                smoothedRightEyeProbability!! >= OPEN_EYE_PROB_THRESHOLD
-        } else {
-            false
-        }
+        val probabilityEvidence = if (classificationAvailable) {
+            EyeEvidenceClassifier.classifyPair(
+                smoothedLeftEyeProbability!!,
+                smoothedRightEyeProbability!!,
+                minEyeOpenProbability,
+                OPEN_EYE_PROB_THRESHOLD,
+                openRequiresBoth = true
+            )
+        } else EyeEvidence.UNKNOWN
 
         val leftEyeAspectRatio = computeEyeAspectRatio(primaryFace.getContour(FaceContour.LEFT_EYE)?.points)
         val rightEyeAspectRatio = computeEyeAspectRatio(primaryFace.getContour(FaceContour.RIGHT_EYE)?.points)
@@ -189,13 +188,15 @@ class DriveSenseAnalyzer(
         }
 
         val contourAvailable = smoothedLeftAspectRatio != null && smoothedRightAspectRatio != null
-        val eyesClosedByContour = smoothedLeftAspectRatio?.let { leftRatio ->
-            smoothedRightAspectRatio?.let { rightRatio ->
-                leftRatio < EYE_ASPECT_CLOSED_THRESHOLD && rightRatio < EYE_ASPECT_CLOSED_THRESHOLD
-            }
-        } ?: false
-        val eyesOpenByContour = listOfNotNull(smoothedLeftAspectRatio, smoothedRightAspectRatio)
-            .any { it >= EYE_ASPECT_OPEN_THRESHOLD }
+        val contourEvidence = if (contourAvailable) {
+            EyeEvidenceClassifier.classifyPair(
+                smoothedLeftAspectRatio!!,
+                smoothedRightAspectRatio!!,
+                EYE_ASPECT_CLOSED_THRESHOLD,
+                EYE_ASPECT_OPEN_THRESHOLD,
+                openRequiresBoth = false
+            )
+        } else EyeEvidence.UNKNOWN
 
         val mediaPipeLeftEar = mediaPipeMetrics?.leftEar?.let { mediaPipeLeftEarFilter.update(it) } ?: run {
             mediaPipeLeftEarFilter.reset()
@@ -221,65 +222,47 @@ class DriveSenseAnalyzer(
         val mediaPipeAspectAvailable = mediaPipeLeftEar != null && mediaPipeRightEar != null
         val mediaPipeProbabilityAvailable = mediaPipeLeftProbability != null && mediaPipeRightProbability != null
 
-        val mediaPipeEyesClosedByAspect = if (mediaPipeAspectAvailable) {
-            mediaPipeLeftEar!! < MEDIAPIPE_EYE_ASPECT_CLOSED_THRESHOLD &&
-                mediaPipeRightEar!! < MEDIAPIPE_EYE_ASPECT_CLOSED_THRESHOLD
-        } else {
-            false
-        }
-        val mediaPipeEyesOpenByAspect = listOfNotNull(mediaPipeLeftEar, mediaPipeRightEar)
-            .any { it >= MEDIAPIPE_EYE_ASPECT_OPEN_THRESHOLD }
+        val mediaPipeAspectEvidence = if (mediaPipeAspectAvailable) {
+            EyeEvidenceClassifier.classifyPair(
+                mediaPipeLeftEar!!,
+                mediaPipeRightEar!!,
+                MEDIAPIPE_EYE_ASPECT_CLOSED_THRESHOLD,
+                MEDIAPIPE_EYE_ASPECT_OPEN_THRESHOLD,
+                openRequiresBoth = false
+            )
+        } else EyeEvidence.UNKNOWN
 
-        val mediaPipeEyesClosedByProbability = if (mediaPipeProbabilityAvailable) {
-            mediaPipeLeftProbability!! < MEDIAPIPE_MIN_EYE_OPEN_PROBABILITY &&
-                mediaPipeRightProbability!! < MEDIAPIPE_MIN_EYE_OPEN_PROBABILITY
-        } else {
-            false
-        }
-        val mediaPipeEyesOpenByProbability = listOfNotNull(mediaPipeLeftProbability, mediaPipeRightProbability)
-            .any { it >= MEDIAPIPE_OPEN_EYE_PROB_THRESHOLD }
+        val mediaPipeProbabilityEvidence = if (mediaPipeProbabilityAvailable) {
+            EyeEvidenceClassifier.classifyPair(
+                mediaPipeLeftProbability!!,
+                mediaPipeRightProbability!!,
+                MEDIAPIPE_MIN_EYE_OPEN_PROBABILITY,
+                MEDIAPIPE_OPEN_EYE_PROB_THRESHOLD,
+                openRequiresBoth = false
+            )
+        } else EyeEvidence.UNKNOWN
 
         if (!classificationAvailable && !contourAvailable &&
             !mediaPipeAspectAvailable && !mediaPipeProbabilityAvailable
         ) {
-            lastEyesClosedAt = NO_TIMESTAMP
-            return EvaluationResult(DriverState.Attentive, normalizedBounds)
+            return EvaluationResult(
+                drowsinessReducer.update(facePresent = true, eyesClosed = false),
+                normalizedBounds
+            )
         }
 
-        val votesForClosed = listOf(
-            eyesClosedByProbability,
-            eyesClosedByContour,
-            mediaPipeEyesClosedByAspect,
-            mediaPipeEyesClosedByProbability
-        ).count { it }
-        val votesForOpen = listOf(
-            eyesOpenByProbability,
-            eyesOpenByContour,
-            mediaPipeEyesOpenByAspect,
-            mediaPipeEyesOpenByProbability
-        ).count { it }
-
-        val eyesClosed = when {
-            votesForClosed == 0 -> false
-            votesForOpen > votesForClosed -> false
-            votesForClosed > votesForOpen -> true
-            else -> false
-        }
-
-        if (eyesClosed) {
-            if (lastEyesClosedAt == NO_TIMESTAMP) {
-                lastEyesClosedAt = SystemClock.elapsedRealtime()
-            }
-            val closedDuration = SystemClock.elapsedRealtime() - lastEyesClosedAt
-            return if (closedDuration >= closedEyesThresholdMs) {
-                EvaluationResult(DriverState.Drowsy(closedDuration), normalizedBounds)
-            } else {
-                EvaluationResult(DriverState.Attentive, normalizedBounds)
-            }
-        }
-
-        lastEyesClosedAt = NO_TIMESTAMP
-        return EvaluationResult(DriverState.Attentive, normalizedBounds)
+        val eyesClosed = EyeVoteReducer.eyesClosed(
+            listOf(
+                probabilityEvidence,
+                contourEvidence,
+                mediaPipeAspectEvidence,
+                mediaPipeProbabilityEvidence
+            )
+        )
+        return EvaluationResult(
+            drowsinessReducer.update(facePresent = true, eyesClosed = eyesClosed),
+            normalizedBounds
+        )
     }
 
     private fun detectWithMediaPipe(bitmap: Bitmap): MediaPipeEyeMetrics? {
@@ -371,6 +354,7 @@ class DriveSenseAnalyzer(
         return t * t * (3f - 2f * t)
     }
 
+    @ExperimentalGetImage
     private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap? {
         val mediaImage = imageProxy.image ?: return null
         return mediaImageToBitmap(mediaImage, imageProxy.imageInfo.rotationDegrees)
@@ -434,7 +418,11 @@ class DriveSenseAnalyzer(
         return Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
     }
 
-    private fun resetMediaPipeFilters() {
+    private fun resetAllFilters() {
+        leftEyeAspectFilter.reset()
+        rightEyeAspectFilter.reset()
+        leftEyeProbabilityFilter.reset()
+        rightEyeProbabilityFilter.reset()
         mediaPipeLeftEarFilter.reset()
         mediaPipeRightEarFilter.reset()
         mediaPipeLeftProbabilityFilter.reset()
@@ -585,7 +573,6 @@ class DriveSenseAnalyzer(
     }
 
     companion object {
-        private const val NO_TIMESTAMP = -1L
         private const val MIN_CONTOUR_POINTS = 4
         private const val MIN_VERTICAL_SAMPLES = 3
         private const val EYE_ASPECT_CLOSED_THRESHOLD = 0.18f
@@ -601,24 +588,5 @@ class DriveSenseAnalyzer(
         private const val MEDIAPIPE_EYE_ASPECT_OPEN_THRESHOLD = 0.30f
         private const val MEDIAPIPE_MIN_EYE_OPEN_PROBABILITY = 0.30f
         private const val MEDIAPIPE_OPEN_EYE_PROB_THRESHOLD = 0.60f
-    }
-}
-
-private class ExponentialMovingAverage(private val alpha: Float) {
-    private var value: Float? = null
-
-    fun update(newValue: Float): Float {
-        val current = value
-        val updated = if (current == null) {
-            newValue
-        } else {
-            alpha * newValue + (1 - alpha) * current
-        }
-        value = updated
-        return updated
-    }
-
-    fun reset() {
-        value = null
     }
 }
