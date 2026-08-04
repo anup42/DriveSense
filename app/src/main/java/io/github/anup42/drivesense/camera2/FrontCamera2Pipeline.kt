@@ -36,6 +36,7 @@ class FrontCamera2Pipeline(
     private var cameraId: String? = null
     private var characteristics: CameraCharacteristics? = null
 
+    @Volatile
     private var processing = false
     private var targetSize: Size = Size(320, 240)
 
